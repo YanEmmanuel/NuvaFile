@@ -1,0 +1,82 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CONFIGURATION: Release
+  DOTNET_NOLOGO: true
+
+jobs:
+  build:
+    name: Build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux
+            os: ubuntu-latest
+            artifact_name: nuvafile-linux
+          - label: Windows
+            os: windows-latest
+            artifact_name: nuvafile-windows
+          - label: macOS
+            os: macos-latest
+            artifact_name: nuvafile-macos
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install GTK dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev
+
+      - name: Restore
+        run: dotnet restore NuvaFile.sln
+
+      - name: Build solution
+        run: dotnet build NuvaFile.sln -c ${{ env.CONFIGURATION }} --no-restore
+
+      - name: Run tests
+        run: >
+          dotnet test NuvaFile.Application.Tests/NuvaFile.Application.Tests.csproj
+          -c ${{ env.CONFIGURATION }}
+          --no-build
+          --logger "trx;LogFileName=${{ matrix.artifact_name }}.trx"
+          --results-directory artifacts/test-results/${{ matrix.artifact_name }}
+
+      - name: Publish UI
+        run: >
+          dotnet publish NuvaFile.UI/NuvaFile.UI.csproj
+          -c ${{ env.CONFIGURATION }}
+          --no-build
+          -o artifacts/publish/${{ matrix.artifact_name }}
+
+      - name: Upload published app
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: artifacts/publish/${{ matrix.artifact_name }}
+          if-no-files-found: error
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}-test-results
+          path: artifacts/test-results/${{ matrix.artifact_name }}
+          if-no-files-found: warn
